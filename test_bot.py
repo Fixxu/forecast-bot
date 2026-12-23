@@ -96,6 +96,16 @@ class Flow(unittest.TestCase):
         qs = list(bot.unpack(post))
         self.assertEqual([(q["id"], q["title"], q["resolution_criteria"]) for q in qs], [(1, "G: A", "rc")])
 
+    def test_paging_stops_when_next_is_always_present(self):
+        def fake(method, path, params=None, body=None):
+            if path != "/posts/":
+                return {"id": 9, "question": {**BIN, "status": "open"}}
+            if params["offset"] > 300:
+                raise AssertionError("paging never stops")
+            return {"next": "https://more", "results": [{"id": 9, "question": dict(BIN)}] if params["offset"] == 0 else []}
+        with mock.patch.object(bot, "api", side_effect=fake):
+            self.assertEqual(len(bot.open_questions("bot-testing-area")), 1)
+
     def test_daily_limit_holds_questions_back(self):
         bot.log(tournament="t", question_id=1, type="binary", status="submitted", cost_usd="8.1", seconds=1)
         with mock.patch.object(bot, "open_questions", return_value=[dict(BIN)]), mock.patch.object(bot, "ask") as ask, \

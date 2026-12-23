@@ -94,7 +94,7 @@ def open_questions(tournament):
                 continue
             full = api("GET", f"/posts/{post['id']}/")   # the detail view carries my_forecasts
             out += unpack(full)
-        if not page.get("next"):
+        if not page["results"] or not page.get("next"):   # the live API always sends "next", even past the end
             return sorted(out, key=lambda q: q.get("scheduled_close_time") or "9")
         offset += 100
 
