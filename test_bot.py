@@ -1,5 +1,5 @@
 """Offline tests: no network, no Claude calls, no account. Run: python test_bot.py"""
-import contextlib, datetime as dt, io, os, pathlib, random, subprocess, sys, tempfile, unittest
+import contextlib, datetime as dt, io, os, pathlib, random, subprocess, sys, tempfile, threading, unittest
 from unittest import mock
 
 os.environ["LEDGER"] = str(pathlib.Path(tempfile.mkdtemp()) / "ledger.csv")
@@ -86,12 +86,60 @@ class Flow(unittest.TestCase):
         self.assertTrue(m.call_args_list[1].kwargs["body"]["is_private"])
         self.assertIn("Forecast: 98.0% Yes", m.call_args_list[1].kwargs["body"]["text"])   # required for prizes
 
-    def test_three_runs_are_averaged_and_one_may_fail(self):
-        a = [({"probability": .2, "rationale": "x"}, .1, {}), RuntimeError("boom"), ({"probability": .4, "rationale": "y"}, .1, {})]
-        with mock.patch.object(bot, "ask", side_effect=a), mock.patch.object(bot, "api") as m:
-            self.assertEqual(bot.forecast(dict(BIN), "spring-futureeval-2027", True, False), "submitted")
-        self.assertAlmostEqual(m.call_args_list[0].kwargs["body"][0]["probability_yes"], 0.3)
-        self.assertEqual(bot.rows()[-1]["cost_usd"], "0.2000")
+    def panel(self, *replies, q=BIN, clock=None):
+        """Runs the panel with scripted replies by speaker; returns (body, text, stages, bill, order of speakers)."""
+        script, order, lock = dict(replies), [], threading.Lock()
+
+        def ask(q, model, effort, role="", notes="", shape=None, timeout=0):
+            who = ("judge" if "the judge" in role else "red" if "red team" in role else "debate" if "panel disagrees" in role
+                   else next(n for n, _, r in bot.PANEL if r == role))
+            with lock:
+                order.append(who)
+            self.assertGreater(timeout, 0)
+            v = script[who]
+            if isinstance(v, Exception):
+                raise v
+            return ({"attack": v} if who == "red" else {"probability": v, "rationale": f"why {who}"}), .1, {}
+        bill = bot.Bill()
+        with mock.patch.object(bot, "ask", side_effect=ask):
+            return *bot.deliberate(dict(q), bot.PANEL, bill, clock or bot.PANEL_TIME), bill, order
+
+    A, B, C = (n for n, _, _ in bot.PANEL)
+
+    def test_full_debate_ends_with_the_judge(self):
+        body, text, done, bill, order = self.panel((self.A, .2), (self.B, .6), (self.C, .4), ("debate", .5), ("red", "stale figure"), ("judge", .3))
+        self.assertEqual(body, {"probability_yes": .3})
+        self.assertEqual(order[3:], ["debate"] * 3 + ["red", "judge"])
+        self.assertAlmostEqual(bill.cost, .8)
+        self.assertTrue(text.startswith("Forecast: 30.0% Yes"))
+        self.assertIn("## Average of the panel\nForecast: 50.0% Yes", text)   # kept, to test the judge against it later
+        self.assertIn("stale figure", text)
+
+    def test_agreement_skips_the_debate_but_not_the_red_team(self):
+        order = self.panel((self.A, .2), (self.B, .22), (self.C, .25), ("red", "holds"), ("judge", .2))[-1]
+        self.assertEqual(order[3:], ["red", "judge"])
+
+    def test_any_stage_may_fail(self):
+        boom = RuntimeError("boom")
+        body, _, done, bill, _ = self.panel((self.A, .2), (self.B, boom), (self.C, .4), ("debate", boom), ("red", boom), ("judge", boom))
+        self.assertAlmostEqual(body["probability_yes"], .3)
+        self.assertEqual(len(bill.errors), 5)
+        body = self.panel((self.A, .2), (self.B, .2), (self.C, .2), ("red", "x"), ("judge", 35))[0]   # nonsense from the judge
+        self.assertAlmostEqual(body["probability_yes"], .2)
+
+    def test_a_crash_after_the_openings_keeps_the_forecast(self):
+        with mock.patch.object(bot, "argue", side_effect=KeyError("bug")):
+            body, _, _, bill, _ = self.panel((self.A, .2), (self.B, .2), (self.C, .5))
+        self.assertAlmostEqual(body["probability_yes"], .3)
+        self.assertIn("Panel: KeyError", bill.errors)
+
+    def test_short_of_time_it_still_forecasts(self):
+        body, _, _, _, order = self.panel((self.A, .2), (self.B, .8), (self.C, .5), clock=-200)
+        self.assertEqual((len(order), round(body["probability_yes"], 6)), (3, .5))
+
+    def test_apart(self):
+        self.assertAlmostEqual(bot.apart([{"probability_yes": .2}, {"probability_yes": .5}]), .3)
+        self.assertAlmostEqual(bot.apart([{"probability_yes_per_category": {"a": .2, "b": .8}}, {"probability_yes_per_category": {"a": .6, "b": .4}}]), .4)
 
     def test_average_of_cdfs_stays_valid(self):
         q = num()
@@ -142,10 +190,11 @@ class Flow(unittest.TestCase):
         ok, wrong = [40, 42, 46, 50, 54, 58, 60], [40e3, 42e3, 46e3, 50e3, 54e3, 58e3, 60e3]
         for answers in ([wrong, ok, ok], [wrong, None, None, ok]):   # the second case: alone and odd, so one more is asked
             replies = [({"percentiles": v, "rationale": "r"} if v else None, .1, {}) for v in answers]
+            bill = bot.Bill()
             with mock.patch.object(bot, "ask", side_effect=replies):
-                good, cost, errors = bot.gather(num(), "m", "e", 3)
-            self.assertEqual({tuple(a["percentiles"]) for _, a in good}, {tuple(ok)})
-            self.assertTrue(any("out of range" in e for e in errors))
+                good = bot.gather(num(), bot.PANEL, bill)
+            self.assertEqual({tuple(g[2]["percentiles"]) for g in good}, {tuple(ok)})
+            self.assertTrue(any("out of range" in e for e in bill.errors))
 
     def test_comment_shows_numbers_in_real_units(self):
         q = num(1000, 3000)
@@ -200,10 +249,10 @@ class Flow(unittest.TestCase):
         self.assertIn("1 listing problem", code)   # still red, so the owner hears about it
 
     def test_short_credit_makes_forecasts_cheaper_but_never_skips(self):
-        self.assertEqual(bot.plan(), (bot.MODEL, bot.EFFORT, bot.RUNS))
-        self.assertEqual(bot.plan(tries=bot.MAX_TRIES - 1), bot.LEAN)
+        self.assertEqual(bot.plan("spring"), bot.PANEL)
+        self.assertEqual(bot.plan("spring", tries=bot.MAX_TRIES - 1), bot.LEAN)
         bot.log(tournament="t", question_id=1, type="binary", status="submitted", cost_usd="500", seconds=1)
-        self.assertEqual(bot.plan(), bot.LEAN)
+        self.assertEqual(bot.plan("spring"), bot.LEAN)
         s, m = self.run_one({"probability": .5, "rationale": "r"})
         self.assertEqual((s, m.call_count), ("submitted", 2))
 
@@ -211,9 +260,9 @@ class Flow(unittest.TestCase):
         bot.log(tournament="t", question_id=1, type="binary", status="submitted", cost_usd="500", seconds=1)
         text = bot.LEDGER.read_text().replace(f"{bot.now():%Y-%m-%d}", "2027-01-03")
         bot.LEDGER.write_text(text)
-        for day, want in (("2027-01-03", bot.LEAN), ("2027-01-04", (bot.MODEL, bot.EFFORT, bot.RUNS))):
+        for day, want in (("2027-01-03", bot.LEAN), ("2027-01-04", bot.PANEL), ("2027-01-26", bot.SOLO)):
             with mock.patch.object(bot, "now", return_value=dt.datetime.fromisoformat(day + "T12:00:00+00:00")):
-                self.assertEqual(bot.plan(), want, day)
+                self.assertEqual(bot.plan("minibench"), want, day)
 
     def test_a_question_that_keeps_failing_is_given_up(self):
         for _ in range(bot.MAX_TRIES):
@@ -223,7 +272,9 @@ class Flow(unittest.TestCase):
 
     def test_timeout_is_booked_at_its_highest_cost(self):
         with mock.patch.object(bot, "ask", side_effect=subprocess.TimeoutExpired("claude", 1)):
-            self.assertEqual(bot.gather(dict(BIN), "m", "e", 2)[1], 2 * bot.MAX_PER_RUN)
+            bill = bot.Bill()
+            bot.gather(dict(BIN), bot.PANEL, bill)
+            self.assertEqual(bill.cost, 3 * bot.MAX_PER_RUN)
 
     def test_check_says_whether_there_is_work(self):
         for listing, want in ((mock.Mock(return_value=([], 0)), "work=no"), (mock.Mock(return_value=([dict(BIN)], 0)), "work=yes"),

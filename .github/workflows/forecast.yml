@@ -1,13 +1,20 @@
 name: Forecast
 on:
-  workflow_dispatch:          # lets an outside timer start it too
+  workflow_dispatch:          # an outside timer starts it this way, with no inputs, which means "live"
     inputs:
-      test_area:
-        description: Only answer the unscored bot testing area (works with LIVE off)
-        type: boolean
-        default: false
+      mode:
+        description: live = tournaments; test_area = one unscored question of each type; experiment = our own questions, never posted
+        type: choice
+        options: [live, test_area, experiment]
+        default: live
+      effort:
+        description: Effort for specialists and red team (empty = the bot's default)
+        default: ""
+      judge_effort:
+        description: Effort for the judge (empty = the bot's default)
+        default: ""
   schedule:
-    - cron: "7,27,47 * * * *" # every 20 min, off the hour, when GitHub drops fewer runs
+    - cron: "7,27,47 * * * *" # backup timer, off the hour, when GitHub drops fewer runs
 concurrency:
   group: forecast             # never two at once, so no question is answered twice
   cancel-in-progress: false
@@ -15,28 +22,42 @@ permissions:
   contents: write
 jobs:
   forecast:
-    if: vars.LIVE == 'yes' || inputs.test_area   # off switch: Settings > Variables > LIVE
+    # Off switch for scored questions: Settings > Variables > LIVE
+    if: vars.LIVE == 'yes' || inputs.mode == 'test_area' || inputs.mode == 'experiment'
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 90
+    env:
+      METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
+      # Order is priority: the main season first, practice second.
+      ARGS: >-
+        ${{ inputs.mode == 'experiment' && '--sample samples.json'
+        || inputs.mode == 'test_area' && '--submit --again --tournament bot-testing-area'
+        || '--submit --tournament spring-futureeval-2027 --tournament minibench' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.13" }
-      - run: npm install -g @anthropic-ai/claude-code@2.1.355
-      - name: Forecast
-        env:
-          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          TEST_AREA: ${{ inputs.test_area }}
-        # Order is priority: the main season first, practice second.
+      - name: Anything to do?     # quiet runs stop here, within seconds
+        id: check
         run: |
-          if [ "$TEST_AREA" = "true" ]; then
-            python bot.py --submit --tournament bot-testing-area
-          else
-            python bot.py --submit --tournament spring-futureeval-2027 --tournament minibench
-          fi
+          case "$ARGS" in
+            *sample*|*again*) echo "work=yes" | tee -a "$GITHUB_OUTPUT" ;;
+            *) python bot.py --check ${ARGS#--submit } | tee -a check.txt; grep "^work=" check.txt >> "$GITHUB_OUTPUT" ;;
+          esac
+      - if: steps.check.outputs.work == 'yes'
+        run: npm install -g @anthropic-ai/claude-code@2.1.355
+      - name: Forecast
+        if: steps.check.outputs.work == 'yes'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          EFFORT_IN: ${{ inputs.effort }}
+          JUDGE_IN: ${{ inputs.judge_effort }}
+        run: |
+          [ -z "$EFFORT_IN" ] || export EFFORT="$EFFORT_IN"
+          [ -z "$JUDGE_IN" ] || export JUDGE_EFFORT="$JUDGE_IN"
+          python bot.py $ARGS
       - name: Save the cost ledger
-        if: always()
+        if: always() && steps.check.outputs.work == 'yes'
         run: |
           git config user.name forecast-bot
           git config user.email forecast-bot@users.noreply.github.com
