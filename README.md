@@ -6,11 +6,11 @@ Answers questions in Metaculus's AI bot tournaments with no human involved. Clau
 
 | Part | State |
 |---|---|
-| Forecasting: yes/no, multiple choice, number, count, date | Works. Tested live on 5 self-written questions |
-| Cost | $0.13 per forecast, $0.35 per question with three. About $48 a month for 90 season and 120 practice questions |
+| Forecasting: yes/no, multiple choice, number, count, date | Works. Tested on 5 self-written questions and 10 in Metaculus's unscored test area |
+| Cost | $0.13 per forecast, $0.35 per question with three. About $48 a month for 90 season and 120 practice questions. The 10 test-area questions averaged $0.34, highest $0.80 |
 | Fetching, submitting, commenting, retrying, never answering twice | Works against a local stand-in for Metaculus |
-| Real Metaculus account | Bot account created, not tested yet. Needs its token |
-| GitHub schedule and API key | Not tested. Needs the two keys |
+| Real Metaculus account | Works. 10 of 10 test-area questions answered on 23 December 2026, and a second run answered none twice |
+| GitHub schedule and API key | Both keys work in manual runs. The 20-minute schedule is not proven until the bot is switched on |
 | Outside timer that starts a run if GitHub skips one | Not built |
 
 ## Set up (the bot's owner does this part)
