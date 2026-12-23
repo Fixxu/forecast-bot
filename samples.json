@@ -1,0 +1,69 @@
+[
+ {
+  "id": 1,
+  "type": "binary",
+  "title": "Will Brent crude front-month futures settle above $75 on any trading day from 28 December 2026 to 15 January 2027?",
+  "resolution_criteria": "Resolves Yes if the ICE Brent front-month settlement price is above 75.00 US dollars per barrel on any trading day in the period, according to ICE or a major financial news source.",
+  "scheduled_resolve_time": "2027-01-16"
+ },
+ {
+  "id": 2,
+  "type": "numeric",
+  "title": "What will the European Central Bank's euro reference rate against the US dollar be on 15 January 2027?",
+  "resolution_criteria": "Resolves to the ECB euro foreign exchange reference rate (US dollars per euro) published for 15 January 2027.",
+  "unit": "USD per EUR",
+  "scheduled_resolve_time": "2027-01-15",
+  "open_lower_bound": true,
+  "open_upper_bound": true,
+  "inbound_outcome_count": 200,
+  "scaling": {
+   "range_min": 1.0,
+   "range_max": 1.4,
+   "zero_point": null
+  }
+ },
+ {
+  "id": 3,
+  "type": "multiple_choice",
+  "title": "How many orbital launch attempts will SpaceX make from 1 to 14 January 2027 (UTC)?",
+  "options": [
+   "4 or fewer",
+   "5 or 6",
+   "7 or 8",
+   "9 or more"
+  ],
+  "resolution_criteria": "Resolves by the count of SpaceX Falcon 9, Falcon Heavy and Starship launches aimed at orbit in the period, using Jonathan McDowell's launch log or Wikipedia's list of launches.",
+  "scheduled_resolve_time": "2027-01-15"
+ },
+ {
+  "id": 4,
+  "type": "discrete",
+  "title": "How many earthquakes of magnitude 6.0 or greater will the USGS list from 1 to 14 January 2027 (UTC)?",
+  "resolution_criteria": "Resolves to the number of magnitude 6.0+ earthquakes worldwide in the USGS catalogue for the period.",
+  "unit": "earthquakes",
+  "scheduled_resolve_time": "2027-01-16",
+  "open_lower_bound": false,
+  "open_upper_bound": true,
+  "inbound_outcome_count": 21,
+  "scaling": {
+   "range_min": -0.5,
+   "range_max": 20.5,
+   "zero_point": null
+  }
+ },
+ {
+  "id": 5,
+  "type": "date",
+  "title": "When will the next stable major version of Google Chrome after the one current on 23 December 2026 be released for desktop?",
+  "resolution_criteria": "Resolves to the date the Chrome Releases blog announces the promotion of the next major version to the stable channel for Windows, Mac and Linux.",
+  "scheduled_resolve_time": "2027-02-28",
+  "open_lower_bound": false,
+  "open_upper_bound": true,
+  "inbound_outcome_count": 200,
+  "scaling": {
+   "range_min": 1797984000,
+   "range_max": 1803772800,
+   "zero_point": null
+  }
+ }
+]

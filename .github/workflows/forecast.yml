@@ -1,0 +1,44 @@
+name: Forecast
+on:
+  workflow_dispatch:          # lets an outside timer start it too
+    inputs:
+      test_area:
+        description: Only answer the unscored bot testing area (works with LIVE off)
+        type: boolean
+        default: false
+  schedule:
+    - cron: "7,27,47 * * * *" # every 20 min, off the hour, when GitHub drops fewer runs
+concurrency:
+  group: forecast             # never two at once, so no question is answered twice
+  cancel-in-progress: false
+permissions:
+  contents: write
+jobs:
+  forecast:
+    if: vars.LIVE == 'yes' || inputs.test_area   # off switch: Settings > Variables > LIVE
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: npm install -g @anthropic-ai/claude-code@2.1.355
+      - name: Forecast
+        env:
+          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          TEST_AREA: ${{ inputs.test_area }}
+        # Order is priority: the main season first, practice second.
+        run: |
+          if [ "$TEST_AREA" = "true" ]; then
+            python bot.py --submit --tournament bot-testing-area
+          else
+            python bot.py --submit --tournament spring-futureeval-2027 --tournament minibench
+          fi
+      - name: Save the cost ledger
+        if: always()
+        run: |
+          git config user.name forecast-bot
+          git config user.email forecast-bot@users.noreply.github.com
+          git add ledger.csv 2>/dev/null || true
+          git diff --cached --quiet || (git commit -qm "ledger" && git pull -q --rebase && git push -q)

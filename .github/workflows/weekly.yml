@@ -1,0 +1,23 @@
+name: Weekly report
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "13 7 * * 1"
+permissions:
+  contents: write
+  issues: write
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Report, and keep the repository active (GitHub stops timers after 60 quiet days)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 bot.py --report | tee report.txt
+          gh issue create --title "Week to $(date -u +%F)" --body-file report.txt
+          date -u +%F > last-report.txt
+          git config user.name forecast-bot
+          git config user.email forecast-bot@users.noreply.github.com
+          git add last-report.txt && git commit -qm "weekly report" && git pull -q --rebase && git push -q
