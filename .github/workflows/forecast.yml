@@ -23,12 +23,11 @@ permissions:
 jobs:
   forecast:
     # Off switch for scored questions: Settings > Variables > LIVE
-    if: vars.LIVE == 'yes' || inputs.mode == 'test_area' || inputs.mode == 'experiment'
+    # Live runs only from main: another branch keeps its own ledger and could answer a question twice.
+    if: (vars.LIVE == 'yes' && github.ref_name == 'main') || inputs.mode == 'test_area' || inputs.mode == 'experiment'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
-      METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
-      # Order is priority: the main season first, practice second.
       ARGS: >-
         ${{ inputs.mode == 'experiment' && '--sample samples.json'
         || inputs.mode == 'test_area' && '--submit --again --tournament bot-testing-area'
@@ -39,16 +38,21 @@ jobs:
         with: { python-version: "3.13" }
       - name: Anything to do?     # quiet runs stop here, within seconds
         id: check
+        env:
+          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
         run: |
           case "$ARGS" in
             *sample*|*again*) echo "work=yes" | tee -a "$GITHUB_OUTPUT" ;;
-            *) python bot.py --check ${ARGS#--submit } | tee -a check.txt; grep "^work=" check.txt >> "$GITHUB_OUTPUT" ;;
+            # If the check itself breaks, do the full run anyway: it retries, and reports what is wrong.
+            *) python bot.py --check ${ARGS#--submit } > check.txt || echo "work=yes" > check.txt
+               cat check.txt; grep "^work=" check.txt | tail -1 >> "$GITHUB_OUTPUT" ;;
           esac
       - if: steps.check.outputs.work == 'yes'
         run: npm install -g @anthropic-ai/claude-code@2.1.355
       - name: Forecast
         if: steps.check.outputs.work == 'yes'
         env:
+          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           EFFORT_IN: ${{ inputs.effort }}
           JUDGE_IN: ${{ inputs.judge_effort }}
@@ -62,4 +66,10 @@ jobs:
           git config user.name forecast-bot
           git config user.email forecast-bot@users.noreply.github.com
           git add ledger.csv 2>/dev/null || true
-          git diff --cached --quiet || (git commit -qm "ledger" && git pull -q --rebase && git push -q)
+          git diff --cached --quiet && exit 0
+          git commit -qm "ledger"
+          for i in 1 2 3 4 5; do   # a lost ledger would hide what was spent and answered
+            git pull -q --rebase && git push -q && exit 0
+            sleep $((i * 5))
+          done
+          exit 1

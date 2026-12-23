@@ -1,0 +1,2 @@
+# Two runs or branches may both add lines: keep them all.
+ledger.csv merge=union
