@@ -9,3 +9,4 @@ utc,tournament,question_id,type,status,cost_usd,seconds
 2026-12-23T10:46:24,bot-testing-area,46451,numeric,submitted,0.8018,164
 2026-12-23T10:46:35,bot-testing-area,43330,binary,submitted,0.1925,55
 2026-12-23T10:47:05,bot-testing-area,47484,discrete,submitted,0.2842,89
+2026-12-23T11:00:11,spring-futureeval-2027,47569,discrete,submitted,0.3237,90
