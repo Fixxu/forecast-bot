@@ -249,6 +249,21 @@ class Flow(unittest.TestCase):
             self.assertEqual({tuple(g[2]["percentiles"]) for g in good}, {tuple(ok)})
             self.assertTrue(any("out of range" in e for e in bill.errors))
 
+    def test_far_beyond_the_range_is_a_unit_mix_up_only_for_numbers(self):
+        late = {"percentiles": ["2026-11-01", "2027-06-01", "2028-01-01", "2029-01-01", "2031-01-01", "2035-01-01", "2040-01-01"]}
+        self.assertFalse(bot.astray(num(1767225600, 1798761600, t="date"), late))
+        for mid, want in ((150, False), (40000, True), (-150, True)):
+            self.assertEqual(bot.astray(num(lower=True), {"percentiles": [mid] * 7}), want, mid)
+
+    def test_a_ruling_that_is_dropped_is_reported(self):
+        q, near, far = num(), [40, 42, 46, 50, 54, 58, 60], [40e3, 42e3, 46e3, 50e3, 54e3, 58e3, 60e3]
+        replies = [({"percentiles": near, "rationale": "r"}, .1, {})] * 3 + [({"attack": "x"}, .1, {}), ({"percentiles": far, "rationale": "r"}, .1, {})]
+        bill = bot.Bill()
+        with mock.patch.object(bot, "ask", side_effect=replies):
+            done = bot.deliberate(q, "panel", bill)[2]
+        self.assertNotIn("judge", done)
+        self.assertIn("Judge: Problem: ruling far out of range", bill.errors)
+
     def test_comment_shows_numbers_in_real_units(self):
         q = num(1000, 3000)
         text = bot.describe(q, {"continuous_cdf": bot.make_cdf([1500, 1600, 1800, 2000, 2200, 2400, 2500], q)})

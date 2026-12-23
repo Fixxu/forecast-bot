@@ -306,8 +306,9 @@ def payload(q, a):
 
 
 def astray(q, a):
-    """True when a run's median is far outside the question's range, the sign of a unit mix-up."""
-    return q["type"] not in ("binary", "multiple_choice") and not -0.25 <= places(a["percentiles"], q)[3] <= 1.25
+    """True when a number's median is over a whole range-width outside the range, the sign of a unit mix-up.
+    A date has no unit to mix up, and "long after the range ends" is often the right answer."""
+    return q["type"] not in ("binary", "multiple_choice", "date") and not -1 < places(a["percentiles"], q)[3] <= 2
 
 
 def describe(q, body):
@@ -582,8 +583,11 @@ def argue(q, team, bill, good, story, end, left):
 
     final, reason = mean, ""
     if left() > 120:
-        ruling = bill.call("Judge", q, JUDGE, JUDGE_EFFORT, VERDICT, "THE CASE FILE:\n\n" + position, end=end,
-                           check=lambda a: None if astray(q, a) and not any(astray(q, g[2]) for g in good) else (payload(q, a), plain(a["rationale"])))
+        def rule(a):
+            if astray(q, a) and not any(astray(q, g[2]) for g in good):
+                raise Problem("ruling far out of range")
+            return payload(q, a), plain(a["rationale"])
+        ruling = bill.call("Judge", q, JUDGE, JUDGE_EFFORT, VERDICT, "THE CASE FILE:\n\n" + position, end=end, check=rule)
         if ruling:
             final, reason = within_reach(ruling[0], mean), f"\n\n## Judge\n{describe(q, ruling[0])}\n{ruling[1]}"
             done += ", judge"
