@@ -1,5 +1,5 @@
 """Offline tests: no network, no Claude calls, no account. Run: python test_bot.py"""
-import os, pathlib, random, subprocess, sys, tempfile, unittest
+import contextlib, datetime as dt, io, os, pathlib, random, subprocess, sys, tempfile, unittest
 from unittest import mock
 
 os.environ["LEDGER"] = str(pathlib.Path(tempfile.mkdtemp()) / "ledger.csv")
@@ -44,8 +44,15 @@ class Cdf(unittest.TestCase):
         q = num(1767225600, 1798761600, t="date")
         self.check(bot.make_cdf([f"2026-0{m}-01" for m in range(2, 9)], q), q)
 
+    def test_just_outside_the_range_beats_the_old_cliff(self):
+        q = num(lower=True)
+        xs = [40, 42, 46, 50, 54, 58, 60]
+        cdf = bot.make_cdf(xs, q)
+        near, far = cdf[126] - cdf[124], cdf[150] - cdf[148]
+        self.assertGreater(near, 1.5 * far)   # the tail fades instead of being one flat slab
+
     def test_unordered_is_rejected(self):
-        with self.assertRaises(ValueError):
+        with self.assertRaises(bot.Problem):
             bot.make_cdf([5, 4, 3, 2, 1, 0, -1], num())
 
 
@@ -53,9 +60,23 @@ class Flow(unittest.TestCase):
     def setUp(self):
         bot.LEDGER.unlink(missing_ok=True)
 
-    def run_one(self, answer, api=None):
+    def run_one(self, answer, api=None, q=BIN, tournament="minibench"):
         with mock.patch.object(bot, "ask", return_value=(answer, 0.3, {})), mock.patch.object(bot, "api", api or mock.Mock()) as m:
-            return bot.forecast(dict(BIN), "minibench", True, False), m
+            return bot.forecast(dict(q), tournament, True, False), m
+
+    def main(self, *argv, **patches):
+        """Runs the command line with parts replaced; returns (exit message or None, printed text)."""
+        out = io.StringIO()
+        with contextlib.ExitStack() as st:
+            for k, v in patches.items():
+                st.enter_context(mock.patch.object(bot, k, v))
+            st.enter_context(mock.patch.object(sys, "argv", ["bot.py", *argv]))
+            st.enter_context(contextlib.redirect_stdout(out))
+            try:
+                bot.main()
+            except SystemExit as e:
+                return str(e), out.getvalue()
+        return None, out.getvalue()
 
     def test_posts_forecast_then_comment(self):
         s, m = self.run_one({"probability": 1.0, "rationale": "why"})
@@ -63,9 +84,10 @@ class Flow(unittest.TestCase):
         self.assertEqual(m.call_args_list[0].kwargs["body"], [{"question": 7, "source": "api", "probability_yes": 0.98}])
         self.assertEqual(m.call_args_list[1].kwargs["body"]["on_post"], 8)
         self.assertTrue(m.call_args_list[1].kwargs["body"]["is_private"])
+        self.assertIn("Forecast: 98.0% Yes", m.call_args_list[1].kwargs["body"]["text"])   # required for prizes
 
     def test_three_runs_are_averaged_and_one_may_fail(self):
-        a = [({"probability": .2, "rationale": "x"}, .1, {}), RuntimeError("timeout"), ({"probability": .4, "rationale": "y"}, .1, {})]
+        a = [({"probability": .2, "rationale": "x"}, .1, {}), RuntimeError("boom"), ({"probability": .4, "rationale": "y"}, .1, {})]
         with mock.patch.object(bot, "ask", side_effect=a), mock.patch.object(bot, "api") as m:
             self.assertEqual(bot.forecast(dict(BIN), "spring-futureeval-2027", True, False), "submitted")
         self.assertAlmostEqual(m.call_args_list[0].kwargs["body"][0]["probability_yes"], 0.3)
@@ -87,8 +109,58 @@ class Flow(unittest.TestCase):
         self.assertNotIn("secret", text)
 
     def test_answered_questions_are_skipped(self):
-        self.assertEqual(list(bot.unpack({"id": 1, "question": {**BIN, "status": "open", "my_forecasts": {"latest": {"x": 1}}}})), [])
+        done = {"id": 1, "question": {**BIN, "status": "open", "my_forecasts": {"latest": {"x": 1}}}}
+        bot.log(tournament="t", question_id=7, type="binary", status="submitted", cost_usd="0", seconds=1)
+        self.assertEqual(list(bot.unpack(done)), [])
+        self.assertEqual(len(list(bot.unpack(done, again=True))), 1)
         self.assertEqual(len(list(bot.unpack({"id": 1, "question": {**BIN, "status": "open", "my_forecasts": {"latest": None}}}))), 1)
+
+    def test_a_lost_comment_is_rebuilt_without_forecasting_again(self):
+        def flaky(method, path, **k):
+            if "comments" in path:
+                raise bot.Problem("down")
+        self.assertEqual(self.run_one({"probability": .3, "rationale": "x"}, mock.Mock(side_effect=flaky))[0], "submitted-no-comment")
+        post = {"id": 8, "question": {**BIN, "status": "open", "my_forecasts": {"latest": {"forecast_values": [.7, .3]}}}}
+        q, = bot.unpack(post)
+        with mock.patch.object(bot, "ask") as ask, mock.patch.object(bot, "api") as api:
+            self.assertEqual(bot.forecast(q, "minibench", True, False), "submitted")
+        ask.assert_not_called()
+        self.assertEqual([c.args[1] for c in api.call_args_list], ["/comments/create/"])
+        self.assertIn("30.0% Yes", api.call_args.kwargs["body"]["text"])
+        self.assertEqual(list(bot.unpack(post)), [])
+
+    def test_nonsense_answers_are_refused(self):
+        mc = {"type": "multiple_choice", "options": ["a", "b"]}
+        for q, a in [(BIN, {"probability": 35}), (BIN, {"probability": -1}), (mc, {"probabilities": {"a": .9, "b": .9}}),
+                     (mc, {"probabilities": {"a": 1.2, "b": -.2}}), (num(upper=False), {"percentiles": [200, 210, 220, 230, 240, 250, 260]})]:
+            with self.assertRaises(bot.Problem):
+                bot.payload(q, a)
+        got = bot.payload(mc, {"probabilities": {"a": 70, "b": 30}})["probability_yes_per_category"]   # percent is unambiguous here
+        self.assertAlmostEqual(got["a"], 0.7)
+
+    def test_a_run_in_the_wrong_unit_is_dropped(self):
+        ok, wrong = [40, 42, 46, 50, 54, 58, 60], [40e3, 42e3, 46e3, 50e3, 54e3, 58e3, 60e3]
+        for answers in ([wrong, ok, ok], [wrong, None, None, ok]):   # the second case: alone and odd, so one more is asked
+            replies = [({"percentiles": v, "rationale": "r"} if v else None, .1, {}) for v in answers]
+            with mock.patch.object(bot, "ask", side_effect=replies):
+                good, cost, errors = bot.gather(num(), "m", "e", 3)
+            self.assertEqual({tuple(a["percentiles"]) for _, a in good}, {tuple(ok)})
+            self.assertTrue(any("out of range" in e for e in errors))
+
+    def test_comment_shows_numbers_in_real_units(self):
+        q = num(1000, 3000)
+        text = bot.describe(q, {"continuous_cdf": bot.make_cdf([1500, 1600, 1800, 2000, 2200, 2400, 2500], q)})
+        mid = float(text.split("50% ")[1].split(",")[0])
+        self.assertAlmostEqual(mid, 2000, delta=25)
+        logq = num(1, 1000, zero=0)
+        self.assertAlmostEqual(bot.unlocate(bot.locate(50, logq["scaling"]), logq["scaling"]), 50, places=6)
+
+    def test_public_log_never_carries_model_text(self):
+        with mock.patch.object(bot, "ask", side_effect=ValueError("probability 0.4321 secret")), mock.patch.object(bot, "api"), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            bot.forecast(dict(BIN), "minibench", True, False)
+        self.assertIn("ValueError", out.getvalue())
+        self.assertNotIn("secret", out.getvalue())
 
     def test_groups_are_unpacked(self):
         post = {"id": 5, "title": "G", "group_of_questions": {"resolution_criteria": "rc", "questions": [
@@ -104,15 +176,64 @@ class Flow(unittest.TestCase):
                 raise AssertionError("paging never stops")
             return {"next": "https://more", "results": [{"id": 9, "question": dict(BIN)}] if params["offset"] == 0 else []}
         with mock.patch.object(bot, "api", side_effect=fake):
-            self.assertEqual(len(bot.open_questions("bot-testing-area")), 1)
+            self.assertEqual(len(bot.open_questions("bot-testing-area")[0]), 1)
 
-    def test_daily_limit_holds_questions_back(self):
-        bot.log(tournament="t", question_id=1, type="binary", status="submitted", cost_usd="8.1", seconds=1)
-        with mock.patch.object(bot, "open_questions", return_value=[dict(BIN)]), mock.patch.object(bot, "ask") as ask, \
-                mock.patch.object(sys, "argv", ["bot.py", "--tournament", "minibench", "--submit"]):
-            with self.assertRaises(SystemExit):
-                bot.main()
-            ask.assert_not_called()
+    def test_one_unreadable_post_does_not_hide_the_others(self):
+        def fake(method, path, params=None, body=None):
+            if path == "/posts/":
+                return {"next": None, "results": [{"id": i, "question": dict(BIN)} for i in (1, 2)]}
+            if path == "/posts/1/":
+                raise bot.Problem("HTTP 500")
+            return {"id": 2, "question": {**BIN, "status": "open"}}
+        with mock.patch.object(bot, "api", side_effect=fake), contextlib.redirect_stdout(io.StringIO()):
+            found, unread = bot.open_questions("minibench")
+        self.assertEqual((len(found), unread), (1, 1))
+
+    def test_one_dead_tournament_does_not_stop_the_other(self):
+        def listing(t, again=False):
+            if t == "minibench":
+                raise bot.Problem("HTTP 503")
+            return [dict(BIN)], 0
+        done = mock.Mock(return_value="submitted")
+        code, _ = self.main("--submit", "--tournament", "minibench", "--tournament", "spring", open_questions=listing, forecast=done)
+        self.assertEqual(done.call_count, 1)
+        self.assertIn("1 listing problem", code)   # still red, so the owner hears about it
+
+    def test_short_credit_makes_forecasts_cheaper_but_never_skips(self):
+        self.assertEqual(bot.plan(), (bot.MODEL, bot.EFFORT, bot.RUNS))
+        self.assertEqual(bot.plan(tries=bot.MAX_TRIES - 1), bot.LEAN)
+        bot.log(tournament="t", question_id=1, type="binary", status="submitted", cost_usd="500", seconds=1)
+        self.assertEqual(bot.plan(), bot.LEAN)
+        s, m = self.run_one({"probability": .5, "rationale": "r"})
+        self.assertEqual((s, m.call_count), ("submitted", 2))
+
+    def test_credit_period_starts_on_the_fourth(self):
+        bot.log(tournament="t", question_id=1, type="binary", status="submitted", cost_usd="500", seconds=1)
+        text = bot.LEDGER.read_text().replace(f"{bot.now():%Y-%m-%d}", "2027-01-03")
+        bot.LEDGER.write_text(text)
+        for day, want in (("2027-01-03", bot.LEAN), ("2027-01-04", (bot.MODEL, bot.EFFORT, bot.RUNS))):
+            with mock.patch.object(bot, "now", return_value=dt.datetime.fromisoformat(day + "T12:00:00+00:00")):
+                self.assertEqual(bot.plan(), want, day)
+
+    def test_a_question_that_keeps_failing_is_given_up(self):
+        for _ in range(bot.MAX_TRIES):
+            self.assertEqual(self.run_one(None)[0], "failed")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.run_one({"probability": .5, "rationale": "r"})[0], "given up")
+
+    def test_timeout_is_booked_at_its_highest_cost(self):
+        with mock.patch.object(bot, "ask", side_effect=subprocess.TimeoutExpired("claude", 1)):
+            self.assertEqual(bot.gather(dict(BIN), "m", "e", 2)[1], 2 * bot.MAX_PER_RUN)
+
+    def test_check_says_whether_there_is_work(self):
+        for listing, want in ((mock.Mock(return_value=([], 0)), "work=no"), (mock.Mock(return_value=([dict(BIN)], 0)), "work=yes"),
+                              (mock.Mock(side_effect=bot.Problem("x")), "work=yes")):
+            code, out = self.main("--check", "--tournament", "minibench", open_questions=listing)
+            self.assertIn(want, out)
+            self.assertIsNone(code)
+
+    def test_scored_questions_cannot_be_answered_again(self):
+        self.assertIn("Refused", self.main("--submit", "--again", "--tournament", "minibench")[0])
 
     def test_preview_of_a_tournament_is_refused(self):
         r = subprocess.run([sys.executable, "bot.py", "--tournament", "spring-futureeval-2027"], capture_output=True, text=True,
