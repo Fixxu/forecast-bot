@@ -19,3 +19,8 @@ utc,tournament,question_id,type,status,cost_usd,seconds
 2026-12-23T14:17:20,sample,2,numeric,dry-run,1.2960,203
 2026-12-23T14:19:46,sample,5,date,dry-run,1.0709,201
 2026-12-23T14:21:07,sample,3,multiple_choice,dry-run,2.4933,429
+2026-12-23T14:32:43,bot-testing-area,43329,binary,submitted,0.7512,128
+2026-12-23T14:33:07,bot-testing-area,46450,multiple_choice,submitted,0.8348,152
+2026-12-23T14:33:58,bot-testing-area,45708,discrete,submitted,0.9678,203
+2026-12-23T14:34:39,bot-testing-area,43324,numeric,submitted,1.5456,245
+2026-12-23T14:34:54,bot-testing-area,43326,date,submitted,0.9929,130
