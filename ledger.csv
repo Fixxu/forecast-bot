@@ -1,0 +1,11 @@
+utc,tournament,question_id,type,status,cost_usd,seconds
+2026-12-23T10:43:40,bot-testing-area,43329,binary,submitted,0.1430,44
+2026-12-23T10:44:09,bot-testing-area,43326,date,submitted,0.3543,73
+2026-12-23T10:44:21,bot-testing-area,43324,numeric,submitted,0.2906,85
+2026-12-23T10:45:14,bot-testing-area,46450,multiple_choice,submitted,0.2677,64
+2026-12-23T10:45:36,bot-testing-area,45708,discrete,submitted,0.4788,159
+2026-12-23T10:45:40,bot-testing-area,47483,numeric,submitted,0.3118,79
+2026-12-23T10:46:13,bot-testing-area,47482,binary,submitted,0.2431,60
+2026-12-23T10:46:24,bot-testing-area,46451,numeric,submitted,0.8018,164
+2026-12-23T10:46:35,bot-testing-area,43330,binary,submitted,0.1925,55
+2026-12-23T10:47:05,bot-testing-area,47484,discrete,submitted,0.2842,89
