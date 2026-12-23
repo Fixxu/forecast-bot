@@ -269,14 +269,15 @@ def spent_today():
 
 def forecast(q, tournament, submit, reveal):
     start, cost, status, detail = time.time(), 0.0, "failed", ""
+    runs, good = 1 if tournament == "minibench" else RUNS, []   # practice rounds pay little, so spend little
     if submit:
         with LOCK:
             if spent_today() >= MAX_PER_DAY:
                 print(f"[held] {q['id']} daily limit reached", flush=True)
                 return "held"
     try:
-        good, errors = [], []
-        for _ in range(1 if tournament == "minibench" else RUNS):   # practice rounds pay little, so spend little
+        errors = []
+        for _ in range(runs):
             try:
                 answer, c, res = ask(q)
                 cost += c
@@ -303,7 +304,7 @@ def forecast(q, tournament, submit, reveal):
         detail = f"  {type(e).__name__}: {str(e)[:300]}"
     log(tournament=tournament, question_id=q["id"], type=q["type"], status=status,
         cost_usd=f"{cost:.4f}", seconds=round(time.time() - start))
-    print(f"[{status}] {q['id']} {q['type']} ${cost:.2f} {time.time() - start:.0f}s{detail}", flush=True)
+    print(f"[{status}] {q['id']} {q['type']} runs {len(good)}/{runs} ${cost:.2f} {time.time() - start:.0f}s{detail}", flush=True)
     return status
 
 
