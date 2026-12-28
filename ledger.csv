@@ -62,3 +62,4 @@ utc,tournament,question_id,type,status,cost_usd,seconds
 2026-12-28T11:13:07,minibench,47611,numeric,submitted,1.5758,251
 2026-12-28T11:22:09,minibench,47612,binary,submitted,1.1713,180
 2026-12-28T11:54:52,minibench,47613,multiple_choice,submitted,2.0906,348
+2026-12-28T12:04:48,minibench,47614,numeric,submitted,2.4911,364
