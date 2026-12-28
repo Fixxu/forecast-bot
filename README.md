@@ -13,7 +13,7 @@ Answers questions in Metaculus's AI bot tournaments with no human involved. A pa
 
 If a later step fails, the panel's average is still sent. Every private comment also records the panel's average and the judge's own number, so scored questions will show which does best.
 
-Coverage comes first, because prize money follows the square of the total score. Nothing skips a question to save credit. When credit runs short, forecasts get cheaper: `panel`, then `trio` (three views averaged), then `lean` (one forecaster). Practice rounds get cheaper first.
+Coverage comes first, because prize money follows the square of the total score. Nothing skips a question to save credit. When credit runs short, forecasts get cheaper: `panel`, then `trio` (three views averaged), then `lean` (one forecaster). Practice rounds (MiniBench) get cheaper first, and stop on the day the season starts.
 
 ## State on 23 December 2026
 

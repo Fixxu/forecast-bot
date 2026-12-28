@@ -60,6 +60,8 @@ class Cdf(unittest.TestCase):
 class Flow(unittest.TestCase):
     def setUp(self):
         bot.LEDGER.unlink(missing_ok=True)
+        stop = mock.patch.object(bot, "PRACTICE_ENDS", "9999")   # so these tests also pass after the season starts
+        stop.start(); self.addCleanup(stop.stop)
 
     def run_one(self, answer, api=None, q=BIN, tournament="minibench"):
         with mock.patch.object(bot, "ask", return_value=(answer, 0.3, {})), mock.patch.object(bot, "api", api or mock.Mock()) as m:
@@ -208,6 +210,16 @@ class Flow(unittest.TestCase):
         self.main("--submit", "--parallel", "1", "--tournament", "spring", "--tournament", "minibench", forecast=done,
                   open_questions=lambda t, again=False: ([dict(late)] + ([dict(early)] if t == "minibench" else []), 0))
         self.assertEqual([(c.args[0]["id"], c.args[1]) for c in done.call_args_list], [(5, "minibench"), (7, "spring")])
+
+    def test_minibench_stops_when_the_season_starts_and_the_season_does_not(self):
+        for day, want in (("2027-01-24T23:59:00", ["spring", "minibench"]), ("2027-01-25T00:00:00", ["spring"])):
+            for mode in ("--submit", "--check"):
+                asked = []
+                with mock.patch.object(bot, "now", return_value=dt.datetime.fromisoformat(day + "+00:00")), \
+                        mock.patch.object(bot, "PRACTICE_ENDS", bot.SEASON_START):
+                    self.main(mode, "--tournament", "spring", "--tournament", "minibench",
+                              open_questions=lambda t, again=False: (asked.append(t) or [], 0))
+                self.assertEqual(asked, want, (day, mode))
 
     def test_a_damaged_ledger_line_is_skipped(self):
         bot.log(tournament="t", question_id=7, type="binary", status="submitted", cost_usd="1", seconds=1)

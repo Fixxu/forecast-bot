@@ -26,6 +26,7 @@ MAX_PER_RUN = float(os.getenv("MAX_PER_RUN", "1.00"))   # hard stop inside one m
 TIMEOUT = int(os.getenv("QUESTION_TIMEOUT", "600"))     # one call
 PANEL_TIME = 1500                                       # whole panel; later stages are dropped, never the question
 SEASON_START = "2027-01-25"                             # from here the practice rounds get one forecaster, not the panel
+PRACTICE_ENDS = SEASON_START                            # MiniBench pays about $1 per entrant, so the season gets all the credit
 MAX_TRIES, REST = 3, 45                                 # after 3 failures in 45 minutes a question rests, so an outage is outlived
 MAX_PAID = 10                                           # failures that cost money before a question is given up for good
 # The credit renews on the 4th. Forecasts get cheaper when spending runs ahead of this line; it ends on the last day.
@@ -671,6 +672,8 @@ def main():
     jobs = [(q, "sample") for q in json.loads(pathlib.Path(a.sample).read_text("utf-8"))] if a.sample else []
     trouble = 0
     for t in a.tournament:
+        if t == "minibench" and f"{now():%Y-%m-%d}" >= PRACTICE_ENDS:
+            continue
         try:
             found, unread = open_questions(t, a.again)
         except Exception as e:   # one unreachable tournament must not cost us the other
